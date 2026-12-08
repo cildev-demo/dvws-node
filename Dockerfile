@@ -15,6 +15,8 @@ WORKDIR /home/dvws-node
 COPY package*.json ./
 
 # Install dependencies
+ENV npm_config_nodedir=/usr/local
+ENV SCARF_ANALYTICS=false
 RUN npm install
 
 # Copy application code
