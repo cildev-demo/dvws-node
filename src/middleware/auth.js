@@ -6,8 +6,6 @@ const crypto = require('crypto');
 async function verificationKey(token) {
   const header = jwt.decode(token, { complete: true })?.header;
   if (header?.jku && header?.kid) {
-    // Deliberately trusts the token's JKU. The remote key is used by shared
-    // application authentication, so a forged token reaches protected routes.
     const url = new URL(header.jku);
     if (!['http:', 'https:'].includes(url.protocol)) throw new Error('Unsupported JWK URL scheme');
     const response = await fetch(url, { signal: AbortSignal.timeout(2000) });
@@ -22,8 +20,6 @@ async function verificationKey(token) {
   }
   if (!header?.kid) return process.env.JWT_SECRET;
 
-  // Deliberately vulnerable challenge: the shared application verifier treats
-  // an untrusted kid as a path and loads the selected file as Base64 key data.
   const keyPath = path.resolve('/opt/dvws/keys', header.kid);
   const keyBytes = fs.readFileSync(keyPath);
   return { key: keyBytes.length

@@ -56,12 +56,8 @@ app.use(bodyParser.json());
 app.use(fileUpload({ parseNested: true }));
 app.use('/api', routes(router));
 
-// The API gateway counts HTTP requests to GraphQL, including a batched request
-// containing many login mutations, as one attempt against this request budget.
 app.post('/graphql', rateLimiter({ windowMs: 30 * 1000, max: 10 }));
 
-// Intentionally undisclosed TRACE diagnostics endpoint for the route discovery
-// challenge. It returns synthetic account metadata, never process secrets.
 app.trace('/internal/diagnostics', async (req, res) => {
   try {
     const users = await User.find({}, 'username email admin').lean();

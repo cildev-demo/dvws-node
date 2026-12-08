@@ -18,11 +18,7 @@ const options = {
   ignoreExpiration: true
 };
 
-// In-memory log store for login attempts (Vulnerable to Log Pollution)
 const loginLogs = [];
-// Deliberately vulnerable: this simulates a shared HTTP cache for the ordinary
-// profile endpoint. Entries are keyed only by URL, never by the authenticated
-// user, so a later caller can receive another user's profile response.
 const profileResponseCache = new Map();
 const PROFILE_CACHE_TTL_MS = 60 * 1000;
 // The restore workflow accepts only XML produced by this server process. The
@@ -143,8 +139,6 @@ module.exports = {
   login: async (req, res) => {
     const credentials = req.method === 'GET' ? req.query : req.body;
     const { username, password } = credentials;
-    // The legacy client calls this "encrypted" even though it is only Base64.
-    // Decoding it server-side provides no protection for the submitted secret.
     const submittedPassword = credentials.encryptedPassword
       ? Buffer.from(credentials.encryptedPassword, 'base64').toString('utf8')
       : password;
@@ -153,9 +147,6 @@ module.exports = {
       let result = {};
       let status = 200;
       
-      // Vulnerability: Log Pollution via CRLF Injection
-      // We log the username directly without sanitization.
-      // If username contains \n, it creates a fake log entry on a new line.
       const ip = req.headers['x-forwarded-for'] || req.connection.remoteAddress || "unknown";
       loginLogs.push(`[${new Date().toISOString()}] Login attempt from IP:${ip} User:${username}`);
 
@@ -227,7 +218,6 @@ module.exports = {
       }
   },
 
-  // Legacy authentication challenge: account existence alone is treated as proof.
   loginLegacy: async (req, res) => {
     const { username } = req.body;
     res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
@@ -279,7 +269,6 @@ module.exports = {
   },
 
   getLoginLogs: (req, res) => {
-      // Returns raw logs. Vulnerable to Log Pollution/Forgery if displayed line-by-line.
       res.set('Content-Type', 'text/plain');
       res.send(loginLogs.join('\n'));
   },
@@ -302,8 +291,6 @@ module.exports = {
     }
   },
 
-  // Vulnerability: a persisted bio is interpolated into a signed XML export
-  // without XML escaping. The restore workflow trusts the signed document.
   exportProfileXml: async (req, res) => {
     try {
       const user = await User.findOne({ username: req.decoded.user });
@@ -347,8 +334,6 @@ module.exports = {
       if (!adminFields.length || !['true', 'false'].includes(adminFields.at(-1).textContent)) {
         return res.status(400).send({ error: 'Invalid profile role' });
       }
-      // The migration reader uses the last admin element. A bio that closes
-      // its element can add a second value to an otherwise trusted export.
       const admin = adminFields.at(-1).textContent === 'true';
       const user = await User.findOneAndUpdate(
         { username: req.decoded.user }, { $set: { admin } }, { new: true }
@@ -361,11 +346,7 @@ module.exports = {
     }
   },
 
-  // Vulnerability: XML Injection (Profile Import - Mass Assignment)
   importProfileXml: async (req, res) => {
-      // Scenario: User imports profile from XML.
-      // Vulnerability: The endpoint blindly accepts fields from the XML.
-      // Mass Assignment: If XML contains <admin>true</admin>, user becomes admin.
       
       const xmlData = req.body.xml;
       if (!xmlData) return res.status(400).send("XML required");
@@ -381,7 +362,6 @@ module.exports = {
               // Build update object
               const updateData = {};
               if (profile.bio) updateData.bio = profile.bio;
-              // Vulnerability: Accepting admin flag from XML
               if (profile.admin) updateData.admin = (profile.admin === 'true');
               
               const updatedUser = await User.findOneAndUpdate(
@@ -451,8 +431,6 @@ module.exports = {
         bio: user.bio
       };
 
-      // Intentional vulnerability: checks the target account's role rather than
-      // the caller's role, so any signed-in user can read an admin's private fields.
       if (user.admin) {
         profile.email = user.email;
         profile.homeAddress = user.homeAddress;
@@ -464,8 +442,6 @@ module.exports = {
     }
   },
 
-  // Intentional challenge vulnerability: this returns another user's object
-  // ID when an authenticated caller knows their email address.
   lookupRecoveryAccount: async (req, res) => {
     try {
       const user = await User.findOne({ email: req.body.email });
@@ -477,8 +453,6 @@ module.exports = {
     }
   },
 
-  // Intentional challenge vulnerability: there is no ownership or recovery
-  // proof check. The user ID alone is enough to replace an account password.
   resetAccountPassword: async (req, res) => {
     try {
       const { userId, newPassword } = req.body;
@@ -587,7 +561,6 @@ module.exports = {
       if (!user) return res.status(404).send({ error: "User not found" });
       const sharing = user.profileSharing || {};
       if (!sharing.enabled) return res.status(403).send({ error: 'Profile sharing is disabled' });
-      // Intentionally does not validate req.get('origin') against partnerOrigin.
       const profile = Object.fromEntries((sharing.fields || []).map((field) => [field, user[field]]));
       const json = JSON.stringify({ profile }).replace(/</g, '\\u003c');
       res.set('Cache-Control', 'no-store');
@@ -633,8 +606,6 @@ module.exports = {
           const newUser = new User({
               username: data.username,
               password: data.password,
-              // Text bodies bypass the field policy applied to the other
-              // formats, so this input can mass-assign an administrator role.
               admin: req.is('text/plain') ? !!data.admin : false
           });
           await newUser.save();
@@ -649,13 +620,10 @@ module.exports = {
 
 
 
-  // Vulnerability: LDAP Injection. The shared account directory is the same
-  // Mongo collection used by login, but the filter is assembled without escaping.
   ldapSearch: async (req, res) => {
     const user = req.query.user || (req.body && req.body.user) || '';
     const filter = `(&(objectClass=account)(|(uid=${user})(cn=directory-service)))`;
     try {
-      // The adapter evaluates the interpolated LDAP filter against real accounts.
       const accounts = await accountDirectory.search(filter);
       const results = accounts.map((account) => ({
         username: account.username,

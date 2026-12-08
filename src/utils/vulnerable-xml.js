@@ -2,8 +2,6 @@ const fs = require('fs');
 const { fileURLToPath } = require('url');
 const { DOMParser } = require('@xmldom/xmldom');
 
-// Deliberately resolves entities from untrusted XML for the XXE exercises.
-// This handles general entities in the internal DTD subset, including file: URLs.
 function parseVulnerableXml(xml) {
   const declarations = new Map();
   const doctypeStart = xml.search(/<!DOCTYPE\b/i);
