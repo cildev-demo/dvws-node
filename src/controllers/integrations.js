@@ -6,8 +6,6 @@ const ResourceStoreOrder = require('../models/resource-store-order');
 const ActivityEvent = require('../models/activity-event');
 const monthlyReportCache = require('../services/monthly-report-cache');
 
-// Deliberately unsafe YAML feature for the supplier import exercise. YAML
-// tags may supply executable postImport hooks that the importer invokes.
 const constructExecutableHook = (source) => new Function('require', 'process', source);
 const executableHookType = yaml.defineScalarTag
   ? yaml.defineScalarTag('!js/function', {
@@ -102,8 +100,6 @@ module.exports = {
         };
       });
 
-      // The supplier integration supports a post-import hook, creating the
-      // code execution sink for the unsafe YAML tag in this training route.
       if (typeof batch.postImport === 'function') {
         batch.postImport(require, process);
       }
@@ -129,11 +125,7 @@ module.exports = {
   readMonthlyReport: async (req, res) => {
     const period = req.query.period || new Date().toISOString().slice(0, 7);
     try {
-      // Ordinary YYYY-MM requests create a cached statement from the caller's
-      // account and Resource Store orders. Traversal values skip generation.
       await cacheMonthlyReport(req.decoded.user, period);
-      // Vulnerability: period is joined into the user's report directory and
-      // resolved without checking that the result stays inside that directory.
       const reportPath = path.resolve(monthlyReportCache.reportCacheDirectory,
         monthlyReportCache.reportOwnerDirectory(req.decoded.user), `${period}.json`);
       const report = await fs.promises.readFile(reportPath, 'utf8');
@@ -181,7 +173,6 @@ module.exports = {
       const user = await User.findOne({ username: req.decoded.user });
       if (!user) return res.status(404).send({ error: 'User not found' });
 
-      // Intentionally copies every submitted field onto the account document.
       Object.assign(user, req.body);
       await user.save();
 

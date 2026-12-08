@@ -148,7 +148,6 @@ module.exports = {
   },
 
 
-  //old developer code, should be rewritten to use mongoose ORM
   search_note: async (req, res) => {
     res = set_cors(req, res)
     res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private')
@@ -160,7 +159,6 @@ module.exports = {
         var collection = db.collection('notes')
         var search_name = req.body.search
         var type = 'public' //only display public notes
-        // Note: keeping the vulnerability
         var query = { $where: `this.type == '${type}' && this.name == '${search_name}'` };
         
         const items = await collection.find(query).toArray();
@@ -197,7 +195,6 @@ module.exports = {
     }
   },
 
-  // Vulnerability: XML Bomb / XXE (Import Notes)
   import_notes_xml: async (req, res) => {
       res = set_cors(req, res);
       

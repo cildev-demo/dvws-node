@@ -19,8 +19,6 @@ const merge = (target, source) => {
             merge(target[key], source[key]);
         } else {
             if (target === Object.prototype) {
-                // Keep the vulnerable inherited setting usable by the upload
-                // policy, but out of unrelated for-in registries such as PDFKit.
                 if (source[key] === null) delete target[key];
                 else Object.defineProperty(target, key, {
                     value: source[key], writable: true, configurable: true, enumerable: false

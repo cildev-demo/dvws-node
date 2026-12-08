@@ -23,7 +23,6 @@ module.exports = {
   read: async (req, res) => {
     if (!UUID_PATTERN.test(req.params.id)) return res.status(400).json({ error: 'Invalid ticket ID' });
     try {
-      // Intentionally vulnerable: the query checks the UUID but omits username.
       const ticket = await SupportTicket.findById(req.params.id).lean();
       if (!ticket) return res.status(404).json({ error: 'Support ticket not found' });
       return res.json({ ticket });

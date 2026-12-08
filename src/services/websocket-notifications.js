@@ -40,8 +40,6 @@ function attachNotificationWebSocket(server) {
       return;
     }
 
-    // Deliberately vulnerable: the authenticated upgrade does not validate
-    // request.headers.origin, allowing a cross-site WebSocket handshake.
     wss.handleUpgrade(request, socket, head, (websocket) => {
       wss.emit('connection', websocket, request, identity.user);
     });

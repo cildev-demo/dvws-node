@@ -69,15 +69,10 @@ module.exports = (router) => {
       let challengeFlag;
       if (!promotion) {
         const normalizedCode = submittedCode.toUpperCase();
-        // The legacy campaign lookup searches by prefix before checking
-        // eligibility and the complete voucher code. Matching prefixes cause
-        // extra database work even when the eventual response is a 404.
         const candidate = await Promotion.findOne({
           code: { $regex: `^${escapeRegex(normalizedCode)}` }, active: true
         }).lean();
         if (candidate) {
-          // Intentional timing oracle for the CTF: a matching prefix takes a
-          // measurably slower path even when the full code is still wrong.
           await new Promise((resolve) => setTimeout(resolve, 40));
           const previousWallet = await Wallet.findOne({ username }).select('redemptions.code').lean();
           const orderCount = await Order.countDocuments({ username });
@@ -111,7 +106,6 @@ module.exports = (router) => {
 
   router.post('/v2/resource-store/promotions/timing/validate', validateToken, async (req, res) => {
     // #swagger.tags = ['Resource Store']
-    // #swagger.summary = 'Validate the promotion timing challenge flag after redemption'
     // #swagger.security = [{ bearerAuth: [] }]
     const username = req.decoded.user;
     if (!username) return res.status(401).json({ error: 'Authentication error. Invalid token.' });
@@ -134,7 +128,6 @@ module.exports = (router) => {
     // #swagger.tags = ['Resource Store']
     // #swagger.summary = 'Place a resource store order using an item ID and integer quantity'
     // #swagger.security = [{ bearerAuth: [] }]
-    // #swagger.parameters['body'] = { in: 'body', required: true, description: 'quantity must be a non-zero integer from -1000 to 1000. Negative quantities increase the caller\'s credits.', schema: { itemId: 'api-monitor', quantity: -100 } }
     const { itemId, quantity } = req.body || {};
     const item = catalogue.find((entry) => entry.id === itemId);
     if (!item) return res.status(400).json({ error: 'Unknown itemId.' });
