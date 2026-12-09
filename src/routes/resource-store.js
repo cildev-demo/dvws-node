@@ -131,19 +131,23 @@ module.exports = (router) => {
     const { itemId, quantity } = req.body || {};
     const item = catalogue.find((entry) => entry.id === itemId);
     if (!item) return res.status(400).json({ error: 'Unknown itemId.' });
-    if (!Number.isInteger(quantity) || quantity === 0 || quantity < -1000 || quantity > 1000) {
-      return res.status(400).json({ error: 'quantity must be a non-zero integer from -1000 to 1000.' });
+    if (!Number.isInteger(quantity) || quantity < 1 || quantity > 1000) {
+      return res.status(400).json({ error: 'quantity must be an integer from 1 to 1000.' });
     }
     const username = req.decoded.user;
     if (!username) return res.status(401).json({ error: 'Authentication error. Invalid token.' });
     try {
       const wallet = await getWallet(username);
       const creditChange = -(item.price * quantity);
+      if (wallet.balance + creditChange < 0) {
+        return res.status(400).json({ error: 'Insufficient wallet balance.' });
+      }
       const updatedWallet = await Wallet.findOneAndUpdate(
-        { username, _id: wallet._id },
+        { username, _id: wallet._id, balance: { $gte: -creditChange } },
         { $inc: { balance: creditChange } },
         { new: true }
       );
+      if (!updatedWallet) return res.status(400).json({ error: 'Insufficient wallet balance.' });
       const order = await Order.create({ username, itemId: item.id, itemName: item.name, unitPrice: item.price, quantity, creditChange });
       await invalidateMonthlyReport(username);
       await recordActivity(username, 'resource_order.created', order._id.toString());
