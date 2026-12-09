@@ -6,23 +6,6 @@ const ResourceStoreOrder = require('../models/resource-store-order');
 const ActivityEvent = require('../models/activity-event');
 const monthlyReportCache = require('../services/monthly-report-cache');
 
-const constructExecutableHook = (source) => new Function('require', 'process', source);
-const executableHookType = yaml.defineScalarTag
-  ? yaml.defineScalarTag('!js/function', {
-      resolve(source, isExplicit) {
-        return isExplicit ? constructExecutableHook(source) : yaml.NOT_RESOLVED;
-      },
-      identify: () => false
-    })
-  : new yaml.Type('!js/function', {
-      kind: 'scalar',
-      construct: constructExecutableHook
-    });
-const baseSchema = yaml.DEFAULT_SCHEMA || yaml.YAML11_SCHEMA;
-const supplierSchema = baseSchema.withTags
-  ? baseSchema.withTags(executableHookType)
-  : baseSchema.extend([executableHookType]);
-
 async function cacheMonthlyReport(username, period) {
   const match = /^(\d{4})-(0[1-9]|1[0-2])$/.exec(period);
   if (!match) return;
@@ -71,8 +54,8 @@ module.exports = {
     }
 
     try {
-      const batch = yaml.load(req.files.file.data.toString('utf8'), { schema: supplierSchema });
-      if (!batch || !Array.isArray(batch.orders)) {
+      const batch = yaml.load(req.files.file.data.toString('utf8'), { schema: yaml.JSON_SCHEMA });
+      if (!batch || typeof batch !== 'object' || !Array.isArray(batch.orders)) {
         return res.status(400).send({ error: 'Order batch must contain an orders list' });
       }
 
@@ -100,10 +83,6 @@ module.exports = {
         };
       });
 
-      if (typeof batch.postImport === 'function') {
-        batch.postImport(require, process);
-      }
-
       const savedOrders = importedOrders.length ? await ResourceStoreOrder.insertMany(importedOrders) : [];
       return res.status(201).json({
         imported: savedOrders.length,
@@ -123,11 +102,14 @@ module.exports = {
   },
 
   readMonthlyReport: async (req, res) => {
-    const period = req.query.period || new Date().toISOString().slice(0, 7);
+    const rawPeriod = req.query.period;
+    const period = rawPeriod === undefined ? new Date().toISOString().slice(0, 7) : rawPeriod;
+    if (typeof period !== 'string' || !/^\d{4}-(0[1-9]|1[0-2])$/.test(period)) {
+      return res.status(400).json({ error: 'period must be formatted as YYYY-MM' });
+    }
     try {
       await cacheMonthlyReport(req.decoded.user, period);
-      const reportPath = path.resolve(monthlyReportCache.reportCacheDirectory,
-        monthlyReportCache.reportOwnerDirectory(req.decoded.user), `${period}.json`);
+      const reportPath = monthlyReportCache.reportPathFor(req.decoded.user, period);
       const report = await fs.promises.readFile(reportPath, 'utf8');
       try {
         return res.json(JSON.parse(report));
@@ -170,10 +152,23 @@ module.exports = {
 
   updateNotificationPreferences: async (req, res) => {
     try {
+      const body = req.body || {};
+      const allowed = ['email', 'weeklyDigest'];
+      const keys = Object.keys(body);
+      if (keys.some((key) => !allowed.includes(key))) {
+        return res.status(400).send({ error: 'Only email and weeklyDigest can be updated' });
+      }
+      const { email, weeklyDigest } = body;
+      if (email !== undefined && (typeof email !== 'string' || email.length > 320)) {
+        return res.status(400).send({ error: 'email must be a string of at most 320 characters' });
+      }
+      if (weeklyDigest !== undefined && typeof weeklyDigest !== 'boolean') {
+        return res.status(400).send({ error: 'weeklyDigest must be a boolean' });
+      }
       const user = await User.findOne({ username: req.decoded.user });
       if (!user) return res.status(404).send({ error: 'User not found' });
-
-      Object.assign(user, req.body);
+      if (email !== undefined) user.email = email;
+      if (weeklyDigest !== undefined) user.weeklyDigest = weeklyDigest;
       await user.save();
 
       return res.json({
