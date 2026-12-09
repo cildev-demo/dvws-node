@@ -1,13 +1,7 @@
 FROM node:22
 
 # Install build dependencies
-RUN apt-get update && apt-get install -y \
-    python3 \
-    make \
-    g++ \
-    build-essential \
-    --no-install-recommends \
-    && rm -rf /var/lib/apt/lists/*
+# python3, make and g++ for native modules already ship with the node:22 image
 
 WORKDIR /home/dvws-node
 
