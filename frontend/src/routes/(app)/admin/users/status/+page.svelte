@@ -101,9 +101,9 @@
           </div>
         {:else}
           <div class="space-y-2 rounded bg-slate-800/60 p-4 text-slate-200">
-            <p><strong>Username:</strong> {@html userStatus.username}</p>
-            <p><strong>Role:</strong> {@html userStatus.role}</p>
-            <p><strong>Status:</strong> {@html userStatus.status}</p>
+            <p><strong>Username:</strong> {userStatus.username}</p>
+            <p><strong>Role:</strong> {userStatus.role}</p>
+            <p><strong>Status:</strong> {userStatus.status}</p>
           </div>
         {/if}
       </div>

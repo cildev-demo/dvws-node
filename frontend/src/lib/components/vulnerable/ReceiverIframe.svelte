@@ -4,9 +4,18 @@
   let receivedMessage = $state('');
   
   onMount(() => {
-    window.addEventListener('message', (event) => {
-      receivedMessage = event.data;
-    });
+    const handleMessage = (event: MessageEvent) => {
+      if (event.origin !== window.location.origin) {
+        return;
+      }
+      receivedMessage = typeof event.data === 'string' ? event.data : '';
+    };
+
+    window.addEventListener('message', handleMessage);
+
+    return () => {
+      window.removeEventListener('message', handleMessage);
+    };
   });
 </script>
 
@@ -15,7 +24,7 @@
   
   <div class="min-h-[60px] rounded border border-amber-500/30 bg-amber-500/10 p-3">
     {#if receivedMessage}
-      {@html receivedMessage}
+      {receivedMessage}
     {:else}
       <span class="text-sm text-slate-400">Waiting for message...</span>
     {/if}
