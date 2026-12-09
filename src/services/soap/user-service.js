@@ -8,9 +8,19 @@ var router = express.Router();
 const mongoose = require('mongoose');
 const connUri = process.env.MONGO_LOCAL_CONN_URL;
 const User = require('../../models/user');
+const validateToken = require('../../middleware/auth').validateToken;
 
 const path = require("path");
 const servicewsdl = fs.readFileSync(path.resolve(__dirname, "user-service.wsdl"));
+
+function escapeXml(value) {
+    return String(value)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&apos;');
+}
 
 
 router.use(bodyParser.text({ type: '*/*' }));
@@ -31,7 +41,7 @@ router.get('/', function (req, res, next) {
 
 });
 
-router.post('/', async function (req, res, next) {
+router.post('/', validateToken, async function (req, res, next) {
     try {
         var xmlDoc = parseVulnerableXml(req.body);
         var xmlchild = xmlDoc.getElementsByTagName('username')[0];
@@ -40,6 +50,7 @@ router.post('/', async function (req, res, next) {
              return res.send("Username missing");
         }
         var username = xmlchild.textContent
+        var safeUsername = escapeXml(username);
         
         // Ensure connection is open (it should be from app start)
         if (mongoose.connection.readyState === 0) {
@@ -61,7 +72,7 @@ router.post('/', async function (req, res, next) {
   <soapenv:Header/>
   <soapenv:Body>
     <urn:UsernameResponse soapenv:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/">
-      <username xsi:type="xsd:string">${username}</username>
+      <username xsi:type="xsd:string">${safeUsername}</username>
       <role xsi:type="xsd:string">${role}</role>
       <status xsi:type="xsd:string">${status}</status>
     </urn:UsernameResponse>
@@ -75,7 +86,8 @@ router.post('/', async function (req, res, next) {
     } catch (err) {
         console.error(err);
         res.statusCode = 500;
-        res.send(err.toString());
+        res.setHeader('Content-Type', 'text/plain');
+        res.send("Internal server error");
     }
 });
 router.use(function timeLogEnd(req, res, next) {
