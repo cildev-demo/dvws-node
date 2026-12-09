@@ -5,8 +5,8 @@ const rateLimiter = (options) => {
   const message = options.message || "Too many requests, please try again later.";
 
   return (req, res, next) => {
-    // Simple IP-based rate limiting
-    const ip = req.headers['x-forwarded-for'] || req.connection.remoteAddress;
+    // Key on the real connection address, not on any client-supplied header
+    const ip = (req.socket && req.socket.remoteAddress) || (req.connection && req.connection.remoteAddress) || 'unknown';
     const now = Date.now();
     
     if (!rateLimitMap.has(ip)) {

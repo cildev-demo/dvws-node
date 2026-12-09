@@ -19,12 +19,7 @@ module.exports = (router) => {
   router.route('/v2/greeter')
     .get((req, res) => {
       const name = req.query.name || 'world';
-      try {
-        const render = new Function(`return \`Hello ${name}\`;`);
-        res.type('text/plain').send(render());
-      } catch (err) {
-        res.status(400).send({ error: 'Template rendering failed', detail: err.message });
-      }
+      res.type('text/plain').send('Hello ' + name);
     });
 
   router.route('/v2/sysinfo/:command')
