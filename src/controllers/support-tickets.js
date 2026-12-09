@@ -25,6 +25,12 @@ module.exports = {
     try {
       const ticket = await SupportTicket.findById(req.params.id).lean();
       if (!ticket) return res.status(404).json({ error: 'Support ticket not found' });
+      const identity = req.decoded || {};
+      const permissions = Array.isArray(identity.permissions) ? identity.permissions : [];
+      const isAdmin = permissions.includes('user:admin');
+      if (!isAdmin && ticket.username !== identity.user) {
+        return res.status(404).json({ error: 'Support ticket not found' });
+      }
       return res.json({ ticket });
     } catch (_error) {
       return res.status(404).json({ error: 'Support ticket not found' });
