@@ -1,6 +1,7 @@
 
 
 var fs = require('fs');
+const path = require('path');
 var express = require('express');
 var app = express();
 const graphqlTools = require('@graphql-tools/schema');
@@ -74,13 +75,25 @@ const GqtypeDefs = gql`
 // schema. This resolver retrieves books from the "books" array above.
 const Gqresolvers = {
     Query: {
-      userFindbyId: (parent, args, context, info) => {
-        return User.findById(args.id)
+      userFindbyId: async (parent, args, context, info) => {
+        if (typeof context.user === 'undefined') {
+          throw new Error("Missing JWT Auth Token");
+        }
+        const isAdmin = Array.isArray(context.permissions) && context.permissions.includes('user:admin');
+        if (isAdmin) {
+          return User.findById(args.id, '-password');
+        }
+        return User.findOne({ username: context.user }, '-password');
     },
     userSearchByUsername: async (parent, args, context, info) => {
-      user = args.username;
-      result = await User.find({ username: user }, '_id username admin').exec();
-      return result;
+      if (typeof context.user === 'undefined') {
+        throw new Error("Missing JWT Auth Token");
+      }
+      const isAdmin = Array.isArray(context.permissions) && context.permissions.includes('user:admin');
+      if (isAdmin) {
+        return User.find({ username: args.username }, '_id username admin').exec();
+      }
+      return User.find({ username: context.user }, '_id username admin').exec();
   },
   noteFindbyId: (parent, args, context, info) => {
     return Note.findById(args.id);
@@ -112,14 +125,31 @@ const Gqresolvers = {
     Mutation: {
       updateUserUploadFile: async (parent, args, context, info) => {
 
-        UpdatedFile = {}
+        const UpdatedFile = {}
       
        if ( typeof context.user == 'undefined' ){
           throw new Error( "Missing JWT Admin Auth Token");
        } 
         
-       filePath = __dirname + '/../../public/uploads/' + context.user + "/" +  args.filePath;
-       await fsPromise.writeFile(filePath,args.fileContent);
+       if (typeof args.filePath !== 'string' || args.filePath.length === 0 ||
+           typeof args.fileContent !== 'string') {
+         throw new Error('Invalid file upload');
+       }
+
+       const uploadRoot = path.resolve(__dirname, '..', '..', 'public', 'uploads');
+       const accountFolder = path.basename(String(context.user));
+       const fileName = path.basename(args.filePath);
+       if (!accountFolder || accountFolder === '.' || accountFolder === '..' ||
+           !fileName || fileName === '.' || fileName === '..') {
+         throw new Error('Invalid upload path');
+       }
+       const filePath = path.join(uploadRoot, accountFolder, fileName);
+       if (!filePath.startsWith(uploadRoot + path.sep)) {
+         throw new Error('Invalid upload path');
+       }
+
+       await fsPromise.mkdir(path.join(uploadRoot, accountFolder), { recursive: true });
+       await fsPromise.writeFile(filePath, args.fileContent);
 
         UpdatedFile['filePath'] = filePath
         UpdatedFile['fileContent'] = args.fileContent
@@ -138,7 +168,7 @@ const Gqresolvers = {
             expiresIn: '2d', issuer: 'https://github.com/snoopysecurity', algorithm: 'HS256'
           });
           await recordActivity(account.username, 'login', 'graphql');
-          return { username: account.username, password: account.password, token, admin: account.admin };
+          return { username: account.username, token, admin: account.admin };
         },
 
       createNote: async (parent, args, context, info) => {
@@ -162,6 +192,7 @@ const Gqresolvers = {
       },
       
   };
+
 
 
 

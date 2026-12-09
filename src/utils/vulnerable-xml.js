@@ -1,8 +1,14 @@
-const fs = require('fs');
-const { fileURLToPath } = require('url');
 const { DOMParser } = require('@xmldom/xmldom');
 
+const MAX_XML_LENGTH = 1024 * 1024;
+const MAX_ENTITY_COUNT = 10000;
+const MAX_ENTITY_DEPTH = 20;
+const MAX_EXPANDED_LENGTH = 1024 * 1024;
+
 function parseVulnerableXml(xml) {
+  if (typeof xml !== 'string') throw new Error('Invalid XML input');
+  if (xml.length > MAX_XML_LENGTH) throw new Error('XML input too large');
+
   const declarations = new Map();
   const doctypeStart = xml.search(/<!DOCTYPE\b/i);
   let documentXml = xml;
@@ -16,7 +22,7 @@ function parseVulnerableXml(xml) {
       const character = xml[index];
       if (quote) {
         if (character === quote) quote = null;
-      } else if (character === '"' || character === "'") {
+      } else if (character === '\x22' || character === '\x27') {
         quote = character;
       } else if (character === '[') {
         subsetDepth++;
@@ -31,52 +37,55 @@ function parseVulnerableXml(xml) {
     if (doctypeEnd === -1) throw new Error('Invalid XML DOCTYPE');
 
     const doctype = xml.slice(doctypeStart, doctypeEnd);
-    const entityDeclaration = /<!ENTITY\s+([A-Za-z_][\w.:-]*)\s+(SYSTEM\s+)?(["'])([\s\S]*?)\3\s*>/g;
+    if (/<!DOCTYPE\b[^\[>]*(?:SYSTEM|PUBLIC)\b/i.test(doctype)) {
+      throw new Error('External XML DTDs are not allowed');
+    }
+    if (/<!ENTITY\s+%/i.test(doctype)) {
+      throw new Error('XML parameter entities are not allowed');
+    }
+
+    const entityDeclaration = /<!ENTITY\s+([A-Za-z_][\w.:-]*)\s+(?:(SYSTEM|PUBLIC)\s+)?([\x22'])([\s\S]*?)\3\s*>/g;
     let match;
     while ((match = entityDeclaration.exec(doctype)) !== null) {
-      declarations.set(match[1], {
-        external: Boolean(match[2]),
-        value: match[4]
-      });
+      if (match[2]) throw new Error('External XML entities are not allowed');
+      declarations.set(match[1], match[4]);
     }
 
     documentXml = xml.slice(0, doctypeStart) + xml.slice(doctypeEnd);
   }
 
-  const escapeXml = (value) => value
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&apos;');
+  let expansions = 0;
 
   function expand(value, resolving = new Set()) {
+    if (resolving.size > MAX_ENTITY_DEPTH) throw new Error('XML entity nesting too deep');
     return value.replace(/&([A-Za-z_][\w.:-]*);/g, (reference, name) => {
       const declaration = declarations.get(name);
-      if (!declaration) return reference;
-      if (resolving.has(name)) throw new Error(`Recursive XML entity: ${name}`);
-
-      if (declaration.external) {
-        const url = new URL(declaration.value);
-        if (url.protocol !== 'file:') throw new Error(`Unsupported XML entity URL: ${url.protocol}`);
-        return escapeXml(fs.readFileSync(fileURLToPath(url), 'utf8'));
-      }
-
+      if (declaration === undefined) return reference;
+      if (resolving.has(name)) throw new Error('Recursive XML entity: ' + name);
+      expansions++;
+      if (expansions > MAX_ENTITY_COUNT) throw new Error('Too many XML entity expansions');
       resolving.add(name);
       try {
-        return expand(declaration.value, resolving);
+        const expanded = expand(declaration, resolving);
+        if (expanded.length > MAX_EXPANDED_LENGTH) throw new Error('XML entity expansion too large');
+        return expanded;
       } finally {
         resolving.delete(name);
       }
     });
   }
 
+  const expandedXml = expand(documentXml);
+  if (expandedXml.length > MAX_EXPANDED_LENGTH) throw new Error('Expanded XML too large');
+
   const document = new DOMParser({
+    noent: false,
+    nonet: true,
     onError: (level, message) => {
       if (level === 'warning') return;
       throw new Error(message);
     }
-  }).parseFromString(expand(documentXml), 'application/xml');
+  }).parseFromString(expandedXml, 'application/xml');
 
   if (!document.documentElement) throw new Error('XML root element missing');
   return document;

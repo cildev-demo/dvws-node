@@ -2,11 +2,9 @@ const { WebSocketServer, WebSocket } = require('ws');
 const jwt = require('jsonwebtoken');
 const { listForUser, markRead } = require('./notifications');
 
-const jwtOptions = {
-  expiresIn: '2d',
-  issuer: 'https://github.com/snoopysecurity',
-  algorithms: ['HS256', 'none'],
-  ignoreExpiration: true
+const jwtVerifyOptions = {
+  algorithms: ['HS256'],
+  issuer: 'https://github.com/snoopysecurity'
 };
 const clients = new Map();
 
@@ -23,20 +21,43 @@ function broadcast(username, message) {
   for (const websocket of clients.get(username) || []) send(websocket, message);
 }
 
+function isAllowedOrigin(request) {
+  const origin = request.headers.origin;
+  const host = request.headers.host;
+  if (typeof origin !== 'string' || typeof host !== 'string') return false;
+  try {
+    const parsed = new URL(origin);
+    return parsed.host.toLowerCase() === host.toLowerCase();
+  } catch (_error) {
+    return false;
+  }
+}
+
+function rejectUpgrade(socket, status) {
+  socket.write(`HTTP/1.1 ${status}\r\nConnection: close\r\n\r\n`);
+  socket.destroy();
+}
+
 function attachNotificationWebSocket(server) {
   const wss = new WebSocketServer({ noServer: true });
   server.on('upgrade', (request, socket, head) => {
     const url = new URL(request.url, 'http://localhost');
     if (url.pathname !== '/ws/notifications') return;
 
+    if (!isAllowedOrigin(request)) {
+      rejectUpgrade(socket, '403 Forbidden');
+      return;
+    }
+
     let identity;
     try {
       const token = cookieValue(request.headers.cookie, 'auth_token');
-      identity = jwt.verify(token, process.env.JWT_SECRET, jwtOptions);
-      if (!identity || typeof identity.user !== 'string') throw new Error('Invalid token');
+      identity = jwt.verify(token, process.env.JWT_SECRET, jwtVerifyOptions);
+      if (!identity || typeof identity !== 'object' || typeof identity.user !== 'string' || identity.user.length === 0) {
+        throw new Error('Invalid token');
+      }
     } catch (_error) {
-      socket.write('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n');
-      socket.destroy();
+      rejectUpgrade(socket, '401 Unauthorized');
       return;
     }
 
@@ -63,16 +84,22 @@ function attachNotificationWebSocket(server) {
     }
 
     websocket.on('message', async (raw) => {
-      let message;
-      try { message = JSON.parse(raw.toString()); } catch (_error) { return; }
-      if (message.type !== 'mark-read' || typeof message.id !== 'string') return;
+      try {
+        let message;
+        try { message = JSON.parse(raw.toString()); } catch (_error) { return; }
+        if (!message || typeof message !== 'object' || Array.isArray(message)) return;
+        if (message.type !== 'mark-read' || typeof message.id !== 'string' || message.id.length === 0) return;
 
-      const notification = await markRead(username, message.id);
-      if (!notification) {
-        return send(websocket, { type: 'read', id: message.id, success: false });
+        const notification = await markRead(username, message.id);
+        if (!notification) {
+          send(websocket, { type: 'read', id: message.id, success: false });
+          return;
+        }
+        broadcast(username, { type: 'notification-updated', notification });
+        send(websocket, { type: 'read', id: notification._id.toString(), success: true });
+      } catch (_error) {
+        return;
       }
-      broadcast(username, { type: 'notification-updated', notification });
-      send(websocket, { type: 'read', id: notification._id.toString(), success: true });
     });
   });
 }
