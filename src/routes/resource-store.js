@@ -26,8 +26,10 @@ async function getWallet(username) {
   }
 }
 
-function escapeRegex(value) {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+function constantTimeCodeEquals(submitted, expected) {
+  const submittedDigest = crypto.createHash('sha256').update(String(submitted)).digest();
+  const expectedDigest = crypto.createHash('sha256').update(String(expected)).digest();
+  return crypto.timingSafeEqual(submittedDigest, expectedDigest);
 }
 
 function timingChallengeFlag(code, username) {
@@ -69,14 +71,11 @@ module.exports = (router) => {
       let challengeFlag;
       if (!promotion) {
         const normalizedCode = submittedCode.toUpperCase();
-        const candidate = await Promotion.findOne({
-          code: { $regex: `^${escapeRegex(normalizedCode)}` }, active: true
-        }).lean();
-        if (candidate) {
-          await new Promise((resolve) => setTimeout(resolve, 40));
+        const candidate = await Promotion.findOne({ code: normalizedCode, active: true }).lean();
+        if (candidate && constantTimeCodeEquals(candidate.code, normalizedCode)) {
           const previousWallet = await Wallet.findOne({ username }).select('redemptions.code').lean();
           const orderCount = await Order.countDocuments({ username });
-          if (candidate.code === normalizedCode && orderCount < candidate.maxOrders) {
+          if (orderCount < candidate.maxOrders) {
             if (previousWallet?.redemptions?.some((entry) => entry.code === candidate.publicId)) {
               return res.status(409).json({ error: 'Promotion already redeemed.' });
             }

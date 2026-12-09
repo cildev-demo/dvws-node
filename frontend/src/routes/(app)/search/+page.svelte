@@ -91,7 +91,7 @@
                   </span>
                 </td>
                 <td class="px-4 py-3 text-sm">
-                  {@html note.body}
+                  {note.body}
                 </td>
               </tr>
             {/each}
@@ -125,7 +125,7 @@
                   </span>
                 </td>
                 <td class="px-4 py-3 text-sm">
-                  {@html note.body}
+                  {note.body}
                 </td>
               </tr>
             {/each}
