@@ -295,11 +295,12 @@ module.exports = {
     try {
       const user = await User.findOne({ username: req.decoded.user });
       if (!user) return res.status(404).send({ error: 'User not found' });
+      const escapeXml = (value) => String(value).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&apos;');
       const xml = `
       <userProfile>
-        <username>${user.username}</username>
-        <admin>${user.admin}</admin>
-        <bio>${user.bio || ''}</bio>
+        <username>${escapeXml(user.username)}</username>
+        <admin>${escapeXml(user.admin)}</admin>
+        <bio>${escapeXml(user.bio || '')}</bio>
       </userProfile>
     `;
       res.set('X-Profile-Export-Signature', profileExportSignature(user.username, xml));
@@ -357,13 +358,15 @@ module.exports = {
           
           if (result && result.userProfile) {
               const profile = result.userProfile;
-              const targetUser = profile.username;
-              
-              // Build update object
+              const targetUser = req.decoded.user;
+
+              if (Array.isArray(profile.username) || Array.isArray(profile.admin) || Array.isArray(profile.bio)) {
+                  return res.status(400).send({ success: false, message: "Invalid profile XML" });
+              }
+
               const updateData = {};
-              if (profile.bio) updateData.bio = profile.bio;
-              if (profile.admin) updateData.admin = (profile.admin === 'true');
-              
+              if (typeof profile.bio === 'string' && profile.bio.length > 0) updateData.bio = profile.bio;
+
               const updatedUser = await User.findOneAndUpdate(
                   { username: targetUser },
                   updateData,
@@ -371,13 +374,13 @@ module.exports = {
               );
               
               if (!updatedUser) {
-                  return res.status(404).send({ success: false, message: "Target user '" + targetUser + "' not found." });
+                  return res.status(404).send({ success: false, message: "User not found." });
               }
               
               res.send({ 
                   success: true, 
                   message: "Profile updated successfully from XML.", 
-                  data: updatedUser
+                  data: { username: updatedUser.username, bio: updatedUser.bio, admin: updatedUser.admin }
               });
           } else {
               res.status(400).send("Invalid XML format. Root must be <userProfile>");
