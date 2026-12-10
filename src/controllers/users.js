@@ -83,13 +83,12 @@ module.exports = {
             } 
           }
           
-          const user = new User(req.body); // document = instance of a model
+          const user = new User({ username, password }); // document = instance of a model
           // TODO: We can hash the password here as well before we insert
           try {
             const savedUser = await user.save();
             result.status = status;
             result.user = savedUser.username;
-            result.password = savedUser.password;
           } catch (err) {
             status = 500;
             result.status = status;
