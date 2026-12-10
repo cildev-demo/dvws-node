@@ -65,6 +65,23 @@ function directoryEntry(account) {
   };
 }
 
+function wildcardMatches(value, parts) {
+  const text = String(value).toLowerCase();
+  const literals = parts.map((part) => part.toLowerCase());
+  if (literals.length === 1) return text === literals[0];
+  if (!text.startsWith(literals[0])) return false;
+  let offset = literals[0].length;
+  const lastIndex = literals.length - 1;
+  for (let index = 1; index < lastIndex; index++) {
+    const found = text.indexOf(literals[index], offset);
+    if (found === -1) return false;
+    offset = found + literals[index].length;
+  }
+  const last = literals[lastIndex];
+  if (!text.endsWith(last)) return false;
+  return text.length - last.length >= offset;
+}
+
 function matches(entry, filter) {
   if (filter.type === '&') return filter.children.every((child) => matches(entry, child));
   if (filter.type === '|') return filter.children.some((child) => matches(entry, child));
@@ -74,9 +91,7 @@ function matches(entry, filter) {
   if (actual === undefined || actual === null) return false;
   const values = Array.isArray(actual) ? actual : [actual];
   if (filter.presence) return values.some((value) => String(value).length > 0);
-  const pattern = filter.parts.map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('.*');
-  const expression = new RegExp(`^${pattern}$`, 'i');
-  return values.some((value) => expression.test(String(value)));
+  return values.some((value) => wildcardMatches(value, filter.parts));
 }
 
 async function search(filterString) {

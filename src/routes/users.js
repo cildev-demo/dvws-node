@@ -12,16 +12,29 @@ var guard = require('express-jwt-permissions')({
   permissionsProperty: 'permissions'
 })
 
+function validateLogoutRedirect(req, res, next) {
+  const requested = req.params.redirect;
+  if (requested === 'localhost') {
+    req.params.redirect = 'localhost';
+    return next();
+  }
+  if (requested === '127.0.0.1') {
+    req.params.redirect = '127.0.0.1';
+    return next();
+  }
+  return res.status(400).send({ error: 'Invalid redirect target' });
+}
+
 module.exports = (router) => {
   router.route('/v2/users')
     .post(controller.add)
-    .get(validateToken, controller.getAll);
+    .get(validateToken, guard.check(['user:admin']), controller.getAll);
 
   router.route('/v2/users/checkadmin')
     .get(validateToken, controller.checkadmin);
 
   router.route('/v2/users/profile')
-    .get(controller.getProfile);
+    .get(validateToken, controller.getProfile);
 
   router.put('/v2/users/profile/bio', validateToken, controller.updateProfileBio);
 
@@ -52,10 +65,10 @@ module.exports = (router) => {
     .get(controller.readSharedProfileJsonp);
 
   router.route('/v2/admin/logs')
-    .get(validateToken, controller.getLoginLogs);
+    .get(validateToken, guard.check(['user:admin']), controller.getLoginLogs);
 
   router.route('/v2/users/logout/:redirect')
-    .get(controller.logout);    
+    .get(validateLogoutRedirect, controller.logout);
 
   router.route('/v2/login')
     .post(loginLimiter, controller.login)
@@ -72,12 +85,12 @@ module.exports = (router) => {
   router.post('/v2/users/profile/restore/xml', validateToken, controller.restoreProfileXml);
 
   router.route('/v2/users/profile/import/xml')
-    .post(controller.importProfileXml);
+    .post(validateToken, controller.importProfileXml);
 
   router.route('/v2/admin/create-user')
-    .post(bodyParser.text({ type: 'text/plain' }), controller.adminCreateUser);
+    .post(validateToken, guard.check(['user:admin']), bodyParser.text({ type: 'text/plain' }), controller.adminCreateUser);
 
   router.route('/v2/users/ldap-search')
-    .post(controller.ldapSearch)
-    .get(controller.ldapSearch);
+    .post(validateToken, controller.ldapSearch)
+    .get(validateToken, controller.ldapSearch);
 };
