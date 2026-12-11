@@ -94,7 +94,7 @@ const apolloServer = new ApolloServer({
     let verifiedToken = {}
     try {
       const token = req.headers.authorization.split(' ')[1]; // Bearer <token>
-      verifiedToken = jwt.verify(token, process.env.JWT_SECRET, options);
+      verifiedToken = jwt.verify(token, process.env.JWT_SECRET, { algorithms: ['HS256'] });
     } catch (error) {
       verifiedToken = {}
     }
