@@ -1,4 +1,9 @@
 require('dotenv').config();
+const crypto = require('crypto');
+
+if (!process.env.JWT_SECRET) {
+  process.env.JWT_SECRET = crypto.randomBytes(32).toString('hex');
+}
 
 const express = require('express');
 const bodyParser = require('body-parser');
