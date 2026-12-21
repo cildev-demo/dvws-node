@@ -2,7 +2,6 @@ require('dotenv').config();
 
 const express = require('express');
 const bodyParser = require('body-parser');
-const cors = require('cors');
 const swaggerUI = require('swagger-ui-express');
 const swaggerGen = require('../scripts/generate-openapi');
 const fileUpload = require('express-fileupload');
@@ -11,6 +10,7 @@ const fs = require('fs');
 const https = require('https');
 const { attachNotificationWebSocket } = require('./services/websocket-notifications');
 const rateLimiter = require('./middleware/rate-limiter');
+const { validateToken } = require('./middleware/auth');
 
 const soapservice = require('./services/soap/user-service'); //SOAP Service
 const rpcserver = require('./services/xml-rpc/server'); //XMLRPC Service
@@ -34,21 +34,50 @@ app.use(bodyParser.urlencoded({ extended: true }));
 const jwt = require('jsonwebtoken')
 
 
-const options = {
-  expiresIn: '2d',
-  issuer: 'https://github.com/snoopysecurity',
-  algorithms: ["HS256", "none"],
-  ignoreExpiration: true
-};
-
-
-var corsOptions = {
-  origin: true,
-  credentials: true,
-  optionsSuccessStatus: 200 // some legacy browsers (IE11, various SmartTVs) choke on 204
+function setAllowedCorsHeaders(req, res) {
+  const origin = req.headers.origin;
+  if (origin === 'http://localhost') {
+    res.setHeader('Access-Control-Allow-Origin', 'http://localhost');
+  } else if (origin === 'http://localhost:80') {
+    res.setHeader('Access-Control-Allow-Origin', 'http://localhost:80');
+  } else if (origin === 'http://127.0.0.1') {
+    res.setHeader('Access-Control-Allow-Origin', 'http://127.0.0.1');
+  } else if (origin === 'http://127.0.0.1:80') {
+    res.setHeader('Access-Control-Allow-Origin', 'http://127.0.0.1:80');
+  } else if (origin === 'http://dvws.local') {
+    res.setHeader('Access-Control-Allow-Origin', 'http://dvws.local');
+  } else if (origin === 'http://dvws.local:80') {
+    res.setHeader('Access-Control-Allow-Origin', 'http://dvws.local:80');
+  } else if (origin === 'http://localhost:5173') {
+    res.setHeader('Access-Control-Allow-Origin', 'http://localhost:5173');
+  } else if (origin === 'http://127.0.0.1:5173') {
+    res.setHeader('Access-Control-Allow-Origin', 'http://127.0.0.1:5173');
+  } else if (origin === 'http://localhost:4173') {
+    res.setHeader('Access-Control-Allow-Origin', 'http://localhost:4173');
+  } else if (origin === 'http://127.0.0.1:4173') {
+    res.setHeader('Access-Control-Allow-Origin', 'http://127.0.0.1:4173');
+  } else if (origin === 'http://localhost:3000') {
+    res.setHeader('Access-Control-Allow-Origin', 'http://localhost:3000');
+  } else if (origin === 'http://127.0.0.1:3000') {
+    res.setHeader('Access-Control-Allow-Origin', 'http://127.0.0.1:3000');
+  } else {
+    return false;
+  }
+  res.setHeader('Access-Control-Allow-Credentials', 'true');
+  res.setHeader('Access-Control-Allow-Methods', 'GET,HEAD,PUT,PATCH,POST,DELETE');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-HTTP-Method-Override, X-Requested-With');
+  res.setHeader('Vary', 'Origin');
+  return true;
 }
 
-app.use(cors(corsOptions))
+app.use((req, res, next) => {
+  const allowed = setAllowedCorsHeaders(req, res);
+  if (allowed && req.method === 'OPTIONS') {
+    res.status(200).end();
+    return;
+  }
+  next();
+});
 
 app.use('/dvwsuserservice', soapservice);
 app.use('/xmlrpc', rpcserver);
@@ -58,14 +87,22 @@ app.use('/api', routes(router));
 
 app.post('/graphql', rateLimiter({ windowMs: 30 * 1000, max: 10 }));
 
-app.trace('/internal/diagnostics', async (req, res) => {
+function requireAdmin(req, res, next) {
+  const permissions = Array.isArray(req.identity && req.identity.permissions) ? req.identity.permissions : [];
+  if (!permissions.includes('user:admin')) {
+    return res.status(403).json({ error: 'Forbidden: Admin only' });
+  }
+  next();
+}
+
+app.trace('/internal/diagnostics', validateToken, requireAdmin, async (req, res) => {
   try {
-    const users = await User.find({}, 'username email admin').lean();
+    const accountCount = await User.countDocuments({});
     res.json({
       service: 'DVWS customer accounts',
       build: '2026.09-training',
       databaseState: require('mongoose').connection.readyState,
-      accounts: users
+      accountCount
     });
   } catch (err) {
     res.status(500).json({ error: 'Diagnostics unavailable' });
@@ -87,7 +124,7 @@ app.get('*', (req, res, next) => {
 const apolloServer = new ApolloServer({
   introspection: true,
   playground: true,
-  debug: true,
+  debug: false,
   allowBatchedHttpRequests: true,
   schema: GqSchema,
   context: async ({ req }) => {

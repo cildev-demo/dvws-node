@@ -16,6 +16,13 @@ const User = require('../models/user');
 const sql = require('../models/passphrase');
 const { recordActivity } = require('../services/activity-events');
 
+function isAllowedUploadName(fileName) {
+  const extension = path.extname(fileName).toLowerCase();
+  return extension === '.xml' || extension === '.txt' || extension === '.json' ||
+    extension === '.csv' || extension === '.md' || extension === '.yaml' ||
+    extension === '.yml' || extension === '.log';
+}
+
 
 // A schema is a collection of type definitions (hence "typeDefs")
 // that together define the "shape" of queries that are executed against
@@ -95,8 +102,23 @@ const Gqresolvers = {
       }
       return User.find({ username: context.user }, '_id username admin').exec();
   },
-  noteFindbyId: (parent, args, context, info) => {
-    return Note.findById(args.id);
+  noteFindbyId: async (parent, args, context, info) => {
+    if (typeof context.user !== 'string' || !context.user) {
+      throw new Error("Missing JWT Auth Token");
+    }
+    const rawId = typeof args.id === 'number' ? String(args.id) : args.id;
+    if (typeof rawId !== 'string' || !/^[0-9]+$/.test(rawId)) {
+      throw new Error('Invalid note id');
+    }
+    const noteId = Number(rawId);
+    if (!Number.isSafeInteger(noteId)) {
+      throw new Error('Invalid note id');
+    }
+    const isAdmin = Array.isArray(context.permissions) && context.permissions.includes('user:admin');
+    if (isAdmin) {
+      return Note.findById(noteId);
+    }
+    return Note.findOne({ _id: noteId, user: context.user });
     },
   
   readNote: async (parent, args, context, info) => {
@@ -109,16 +131,20 @@ const Gqresolvers = {
       return result;
       },
   getPassphrase: async (parent, args, context, info) => {
-    // Note: 'sql' is a Sequelize instance here.
-    
-    var query = "select passphrase,reminder from passphrases WHERE reminder = " +  sql.escape(args.reminder) + "";
-    
+    if (typeof context.user !== 'string' || !context.user) {
+      throw new Error("Missing JWT Auth Token");
+    }
+    if (typeof args.reminder !== 'string') {
+      throw new Error('Invalid reminder');
+    }
     try {
-        const [results, metadata] = await sql.query(query);
-        // results is an array of rows
-        return results[0];
+      const [results] = await sql.query(
+        'SELECT passphrase, reminder FROM passphrases WHERE username = :username AND reminder = :reminder',
+        { replacements: { username: context.user, reminder: args.reminder } }
+      );
+      return results[0];
     } catch (err) {
-        throw new Error(err);
+      throw new Error('Could not retrieve passphrase');
     }
       },
     },
@@ -127,7 +153,7 @@ const Gqresolvers = {
 
         const UpdatedFile = {}
       
-       if ( typeof context.user == 'undefined' ){
+       if (typeof context.user !== 'string' || !context.user) {
           throw new Error( "Missing JWT Admin Auth Token");
        } 
         
@@ -142,6 +168,9 @@ const Gqresolvers = {
        if (!accountFolder || accountFolder === '.' || accountFolder === '..' ||
            !fileName || fileName === '.' || fileName === '..') {
          throw new Error('Invalid upload path');
+       }
+       if (!isAllowedUploadName(fileName)) {
+         throw new Error('Invalid file type');
        }
        const filePath = path.join(uploadRoot, accountFolder, fileName);
        if (!filePath.startsWith(uploadRoot + path.sep)) {
