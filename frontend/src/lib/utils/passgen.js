@@ -6,8 +6,11 @@ function toBase15(value) {
 const pattern = /[a-zA-Z0-9_\-+\.]/;
 
 function randomByte() {
-  if (window.crypto?.getRandomValues) return window.crypto.getRandomValues(new Uint8Array(1))[0];
-  return Math.floor(Math.random() * 256);
+  const crypto = globalThis.crypto;
+  if (!crypto?.getRandomValues) {
+    throw new Error('Secure random generator unavailable');
+  }
+  return crypto.getRandomValues(new Uint8Array(1))[0];
 }
 
 export const PassGen = {

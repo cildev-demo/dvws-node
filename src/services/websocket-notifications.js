@@ -2,6 +2,8 @@ const { WebSocketServer, WebSocket } = require('ws');
 const jwt = require('jsonwebtoken');
 const { listForUser, markRead } = require('./notifications');
 
+const MAX_SESSION_SECONDS = 2 * 24 * 60 * 60;
+const CLOCK_TOLERANCE_SECONDS = 60;
 const jwtVerifyOptions = {
   algorithms: ['HS256'],
   issuer: 'https://github.com/snoopysecurity'
@@ -56,21 +58,37 @@ function attachNotificationWebSocket(server) {
       if (!identity || typeof identity !== 'object' || typeof identity.user !== 'string' || identity.user.length === 0) {
         throw new Error('Invalid token');
       }
+      const nowSeconds = Math.floor(Date.now() / 1000);
+      if (typeof identity.exp !== 'number' || !Number.isFinite(identity.exp) ||
+          identity.exp <= nowSeconds ||
+          identity.exp > nowSeconds + MAX_SESSION_SECONDS + CLOCK_TOLERANCE_SECONDS) {
+        throw new Error('Invalid token expiry');
+      }
     } catch (_error) {
       rejectUpgrade(socket, '401 Unauthorized');
       return;
     }
 
     wss.handleUpgrade(request, socket, head, (websocket) => {
-      wss.emit('connection', websocket, request, identity.user);
+      wss.emit('connection', websocket, request, identity.user, identity.exp);
     });
   });
 
-  wss.on('connection', async (websocket, _request, username) => {
+  wss.on('connection', async (websocket, _request, username, expiresAt) => {
+    const remainingMs = Math.floor(expiresAt * 1000 - Date.now());
+    if (remainingMs <= 0) {
+      websocket.close(1008, 'Session expired');
+      return;
+    }
+    const expiryTimer = setTimeout(() => {
+      websocket.close(1008, 'Session expired');
+    }, remainingMs);
+    if (typeof expiryTimer.unref === 'function') expiryTimer.unref();
     const userClients = clients.get(username) || new Set();
     userClients.add(websocket);
     clients.set(username, userClients);
     websocket.on('close', () => {
+      clearTimeout(expiryTimer);
       const sockets = clients.get(username);
       if (!sockets) return;
       sockets.delete(websocket);

@@ -70,13 +70,29 @@ module.exports = {
   get: async (req, res) => {
     res = set_cors(req, res);
     res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+
+    let result;
     try {
-      const result = await sequelize.query(
+      result = verifyRequestToken(req);
+    } catch (err) {
+      return res.status(401).send('Authentication error');
+    }
+    if (!result || typeof result.user !== 'string' || !result.user) {
+      return res.status(401).send('Authentication error');
+    }
+
+    const requestedUsername = req.params && req.params.username;
+    if (typeof requestedUsername !== 'string' || requestedUsername !== result.user) {
+      return res.status(403).send('Forbidden');
+    }
+
+    try {
+      const rows = await sequelize.query(
         'SELECT passphrase, reminder FROM passphrases WHERE username = :username',
-        { replacements: { username: req.params.username } }
+        { replacements: { username: result.user } }
       );
       res.writeHead(200, { 'Content-Type': 'application/json' });
-      res.write(JSON.stringify(result[0]));
+      res.write(JSON.stringify(rows[0]));
       res.end();
     } catch (err) {
       res.status(500).send('Could not retrieve passphrases');
