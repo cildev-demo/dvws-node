@@ -61,13 +61,7 @@ module.exports = {
     if (req.path == '/v2/info') {
       res.status(403).send({ error: 'Forbidden' })
     } else {
-      var result = {
-        'title': process.title, 'version': process.version,
-        'versions': process.versions, 'arch': process.arch, 'platform': process.platform,
-        'release': process.release, 'moduleLoadList': process.moduleLoadList,
-        'config': process.config
-      }
-      res.json(result);
+      res.json({ status: 'ok' });
     }
 
   },

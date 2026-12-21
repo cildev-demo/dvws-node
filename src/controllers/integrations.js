@@ -178,7 +178,7 @@ module.exports = {
         admin: user.admin
       });
     } catch (err) {
-      return res.status(500).send({ error: err.message });
+      return res.status(500).send({ error: 'Could not update notification preferences' });
     }
   }
 };
