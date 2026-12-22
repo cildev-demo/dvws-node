@@ -122,14 +122,18 @@ const Gqresolvers = {
     },
   
   readNote: async (parent, args, context, info) => {
-
-    if ( typeof context.user == 'undefined' ){
-      throw new Error( "Missing JWT Admin Auth Token");
-      } 
-      note = args.name;
-      result = await Note.find({ name: note }, 'name body user _id type').exec();
-      return result;
-      },
+    if (typeof context.user !== 'string' || !context.user) {
+      throw new Error("Missing JWT Auth Token");
+    }
+    if (typeof args.name !== 'string' || !args.name) {
+      throw new Error('Invalid note name');
+    }
+    const isAdmin = Array.isArray(context.permissions) && context.permissions.includes('user:admin');
+    if (isAdmin) {
+      return Note.find({ name: args.name }, 'name body user _id type').exec();
+    }
+    return Note.find({ name: args.name, user: context.user }, 'name body user _id type').exec();
+  },
   getPassphrase: async (parent, args, context, info) => {
     if (typeof context.user !== 'string' || !context.user) {
       throw new Error("Missing JWT Auth Token");
