@@ -8,24 +8,17 @@ const os = require('os');
 const options = {
     expiresIn: '2d',
     issuer: 'https://github.com/snoopysecurity',
-    algorithms: ["HS256", "none"],
-    ignoreExpiration: true
+    algorithms: ["HS256"]
   };
 
 const merge = (target, source) => {
-    for (let key in source) {
+    for (const key of Object.keys(source)) {
+        if (key === '__proto__' || key === 'constructor' || key === 'prototype') continue;
         if (typeof source[key] === 'object' && source[key] !== null) {
             if (!target[key]) target[key] = {};
             merge(target[key], source[key]);
         } else {
-            if (target === Object.prototype) {
-                if (source[key] === null) delete target[key];
-                else Object.defineProperty(target, key, {
-                    value: source[key], writable: true, configurable: true, enumerable: false
-                });
-            } else {
-                target[key] = source[key];
-            }
+            target[key] = source[key];
         }
     }
     return target;
@@ -59,26 +52,29 @@ module.exports = {
 
 
         sampleFile = req.files.file;
-        uploadPath = __dirname + '/../../public/uploads/' + result.user + "/";
-
-
-        if (!fs.existsSync(uploadPath)) {
-            fs.mkdirSync(uploadPath, { recursive: true });
+        const root = path.resolve(__dirname, '../../public/uploads');
+        const dir = path.resolve(root, path.basename(String(result.user)));
+        const safeName = path.basename(String(sampleFile.name || ''));
+        const filePath = path.resolve(dir, safeName);
+        if (!filePath.startsWith(dir + path.sep)) {
+            res.status(400).send('Invalid filename.');
+            return;
         }
 
-        const allowedExtensions = fileData.allowedExtensions || [fileData.allowedExtension || '.xml'];
+        if (!fs.existsSync(dir)) {
+            fs.mkdirSync(dir, { recursive: true });
+        }
+
+        const allowedExtensions = ['.xml'];
         const extension = path.extname(sampleFile.name || '').toLowerCase();
-        if (!Array.isArray(allowedExtensions) || !allowedExtensions.includes(extension)) {
+        if (!allowedExtensions.includes(extension)) {
             res.status(400).send("Uploaded file type is not allowed.");
             return;
         }
 
-        filePath = __dirname + '/../../public/uploads/' + result.user + "/" + sampleFile.name;
-
-
         sampleFile.mv(filePath, function (err) {
             if (err) {
-                return res.status(500).send(err);
+                return res.status(500).send('Upload failed.');
             }
             res.json({ status: 'uploaded', filename: sampleFile.name, extension, allowedExtensions });
         });
@@ -88,8 +84,14 @@ module.exports = {
     fetch: (req, res) => {
         const token = req.headers.authorization.split(' ')[1]; // Bearer <token>
         result = jwt.verify(token, process.env.JWT_SECRET, options);
-        var filename = path.resolve(process.cwd() + '/public/uploads/' + result.user + "/" + req.body.filename); 
-        res.download(filename);
+        const root = path.resolve(__dirname, '../../public/uploads');
+        const dir = path.resolve(root, path.basename(String(result.user)));
+        const target = path.resolve(dir, path.basename(String(req.body.filename || '')));
+        if (!target.startsWith(dir + path.sep)) {
+            res.status(400).send('Invalid filename.');
+            return;
+        }
+        res.download(target);
           
       },
 
@@ -100,12 +102,17 @@ module.exports = {
         result = jwt.verify(token, process.env.JWT_SECRET, options);
 
 
-        uploadPath = __dirname + '/../../public/uploads/' + "/" + result.user;
+        const root = path.resolve(__dirname, '../../public/uploads');
+        const uploadPath = path.resolve(root, path.basename(String(result.user)));
+        if (!uploadPath.startsWith(root + path.sep)) {
+            res.status(400).send('Invalid user.');
+            return;
+        }
         var resultData = [];
 
         fs.readdir(uploadPath, function (err, files) {
             if (err) {
-                res.json('No files Uploaded ' + err);
+                res.json('No files Uploaded');
             } else {
             files.forEach(function (file) {
                 resultData.push(file);
