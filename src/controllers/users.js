@@ -14,8 +14,7 @@ const User = require('../models/user');
 const options = {
   expiresIn: '2d',
   issuer: 'https://github.com/snoopysecurity',
-  algorithms: ["HS256", "none"],
-  ignoreExpiration: true
+  algorithms: ['HS256']
 };
 
 const loginLogs = [];
@@ -27,6 +26,10 @@ const profileExportKey = crypto.randomBytes(32);
 
 function profileExportSignature(username, xml) {
   return crypto.createHmac('sha256', profileExportKey).update(username).update('\n').update(xml).digest('hex');
+}
+
+function bufferEqual(a, b) {
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
 }
 
 function readCookie(req, name) {
@@ -62,7 +65,36 @@ function setAuthCookie(req, res, token) {
   res.cookie('auth_token', token, authCookieOptions(req));
 }
 
+function decodeRequestToken(req) {
+  const header = req.headers && req.headers.authorization;
+  const parts = typeof header === 'string' ? header.split(' ') : [];
+  const token = parts.length === 2 && parts[0] === 'Bearer' && parts[1] ? parts[1] : null;
+  if (!token) return null;
+  try { return jwt.verify(token, process.env.JWT_SECRET, options); }
+  catch (_err) { return null; }
+}
 
+function requestUser(req) {
+  if (req.decoded && typeof req.decoded.user === 'string') return req.decoded.user;
+  const header = req.headers && req.headers.authorization;
+  const parts = typeof header === 'string' ? header.split(' ') : [];
+  const token = parts.length === 2 && parts[0] === 'Bearer' && parts[1] ? parts[1] : null;
+  if (!token) return null;
+  try {
+    const decoded = jwt.verify(token, process.env.JWT_SECRET, options);
+    return typeof decoded.user === 'string' ? decoded.user : null;
+  } catch (_err) {
+    return null;
+  }
+}
+
+async function canManageAccount(req, account) {
+  const requester = requestUser(req);
+  if (!account || typeof account.username !== 'string' || !requester) return false;
+  if (requester === account.username) return true;
+  const actor = await User.findOne({ username: requester });
+  return Boolean(actor && actor.admin === true);
+}
 
 module.exports = {
   add: async (req, res) => {
@@ -92,12 +124,12 @@ module.exports = {
           } catch (err) {
             status = 500;
             result.status = status;
-            result.error = err;
+            result.error = 'Could not create user';
           }
           res.status(status).send(result);
         } catch (err) {
            // Handle findOne error
-           res.status(500).send(err);
+           res.status(500).send({ status: 500, error: 'Could not create user' });
         }
   },
 
@@ -108,8 +140,7 @@ module.exports = {
         expiresIn: '2d',
         issuer: 'https://github.com/snoopysecurity',
         permissions: ["user:admin"],
-        algorithms: ["HS256", "none"],
-        ignoreExpiration: true
+        algorithms: ['HS256']
       };
 
     result = jwt.verify(token, process.env.JWT_SECRET, options);
@@ -146,8 +177,10 @@ module.exports = {
       let result = {};
       let status = 200;
       
-      const ip = req.headers['x-forwarded-for'] || req.connection.remoteAddress || "unknown";
-      loginLogs.push(`[${new Date().toISOString()}] Login attempt from IP:${ip} User:${username}`);
+      const rawIp = req.headers['x-forwarded-for'] || req.connection.remoteAddress || "unknown";
+      const ip = String(rawIp).replace(/[\r\n]+/g, ' ');
+      const loggedUsername = typeof username === 'string' ? username.replace(/[\r\n]+/g, ' ') : '';
+      loginLogs.push(`[${new Date().toISOString()}] Login attempt from IP:${ip} User:${loggedUsername}`);
 
       try {
         const user = await User.findOne({username});
@@ -200,7 +233,7 @@ module.exports = {
             } catch (err) {
               status = 500;
               result.status = status;
-              result.error = err;
+              result.error = 'Authentication error';
               res.status(status).send(result);
             }
           } else {
@@ -212,7 +245,7 @@ module.exports = {
       } catch (err) {
           status = 500;
           result.status = status;
-          result.error = err;
+          result.error = 'Authentication error';
           res.status(status).send(result);
       }
   },
@@ -245,7 +278,7 @@ module.exports = {
         result: { username: user.username, admin: user.admin === true }
       });
     } catch (err) {
-      return res.status(500).send({ status: 500, error: err });
+      return res.status(500).send({ status: 500, error: 'Login failed' });
     }
   },
 
@@ -262,7 +295,7 @@ module.exports = {
       } catch (err) {
           status = 500;
           result.status = status;
-          result.error = err;
+          result.error = 'Could not load users';
       }
       res.status(status).send(result);
   },
@@ -283,7 +316,7 @@ module.exports = {
         { username: req.decoded.user }, { $set: { bio } }, { new: true, runValidators: true }
       );
       if (!user) return res.status(404).send({ error: 'User not found' });
-      profileResponseCache.delete('/api/v2/users/profile');
+      profileResponseCache.clear();
       return res.send({ username: user.username, bio: user.bio, admin: user.admin });
     } catch (err) {
       return res.status(500).send({ error: 'Could not update profile bio' });
@@ -317,7 +350,7 @@ module.exports = {
       return res.status(400).send({ error: 'Signed XML export required' });
     }
     const expected = profileExportSignature(req.decoded.user, xml);
-    if (!crypto.timingSafeEqual(Buffer.from(signature, 'hex'), Buffer.from(expected, 'hex'))) {
+    if (!bufferEqual(Buffer.from(signature, 'hex'), Buffer.from(expected, 'hex'))) {
       return res.status(403).send({ error: 'Export signature is invalid' });
     }
     try {
@@ -339,7 +372,7 @@ module.exports = {
         { username: req.decoded.user }, { $set: { admin } }, { new: true }
       );
       if (!user) return res.status(404).send({ error: 'User not found' });
-      profileResponseCache.delete('/api/v2/users/profile');
+      profileResponseCache.clear();
       return res.send({ username: user.username, admin: user.admin });
     } catch (err) {
       return res.status(400).send({ error: 'Invalid profile XML' });
@@ -385,19 +418,20 @@ module.exports = {
               res.status(400).send("Invalid XML format. Root must be <userProfile>");
           }
       } catch (e) {
-          res.status(500).send("XML Import Error: " + e.message);
+          res.status(500).send("XML Import Error");
       }
   },
 
   getProfile: async (req, res) => {
       try {
-          const token = req.headers.authorization.split(' ')[1]; 
-          const decoded = jwt.verify(token, process.env.JWT_SECRET, options);
-
-          const cacheKey = req.originalUrl;
+          const decoded = decodeRequestToken(req);
+          if (!decoded || typeof decoded.user !== 'string') {
+              return res.status(401).send('Authentication error');
+          }
+          const cacheKey = `${decoded.user}:${req.originalUrl}`;
           const cached = profileResponseCache.get(cacheKey);
           if (cached && cached.expiresAt > Date.now()) {
-              res.set('Cache-Control', 'public, max-age=60, s-maxage=60');
+              res.set('Cache-Control', 'private, no-store, no-cache, must-revalidate');
               res.set('Age', String(Math.floor((Date.now() - cached.createdAt) / 1000)));
               return res.send(cached.body);
           }
@@ -416,10 +450,10 @@ module.exports = {
           };
           const now = Date.now();
           profileResponseCache.set(cacheKey, { body, createdAt: now, expiresAt: now + PROFILE_CACHE_TTL_MS });
-          res.set('Cache-Control', 'public, max-age=60, s-maxage=60');
+          res.set('Cache-Control', 'private, no-store, no-cache, must-revalidate');
           res.send(body);
       } catch (err) {
-          res.status(500).send(err.message);
+          res.status(500).send('Could not load profile');
       }
   },
 
@@ -440,7 +474,7 @@ module.exports = {
 
       res.send(profile);
     } catch (err) {
-      res.status(500).send({ error: err.message });
+      res.status(500).send({ error: 'Could not load profile' });
     }
   },
 
@@ -448,10 +482,13 @@ module.exports = {
     try {
       const user = await User.findOne({ email: req.body.email });
       if (!user) return res.status(404).send({ error: "Account not found" });
+      if (!(await canManageAccount(req, user))) {
+        return res.status(403).send({ error: 'Forbidden' });
+      }
 
       res.send({ userId: user._id, username: user.username });
     } catch (err) {
-      res.status(500).send({ error: err.message });
+      res.status(500).send({ error: 'Could not look up account' });
     }
   },
 
@@ -464,12 +501,15 @@ module.exports = {
 
       const user = await User.findById(userId);
       if (!user) return res.status(404).send({ error: "Account not found" });
+      if (!(await canManageAccount(req, user))) {
+        return res.status(403).send({ error: 'Forbidden' });
+      }
 
       user.password = await bcrypt.hash(newPassword, 10);
       await user.save();
       res.send({ success: true, username: user.username });
     } catch (err) {
-      res.status(500).send({ error: err.message });
+      res.status(500).send({ error: 'Could not reset password' });
     }
   },
 
@@ -490,7 +530,7 @@ module.exports = {
       await user.save();
       res.send({ success: true, username: user.username });
     } catch (err) {
-      res.status(500).send({ error: err.message });
+      res.status(500).send({ error: 'Could not change password' });
     }
   },
 
@@ -499,7 +539,7 @@ module.exports = {
       res.set('Cache-Control', 'no-store');
       res.json({ notifications: await notifications.listForUser(req.decoded.user) });
     } catch (err) {
-      res.status(500).send({ error: err.message });
+      res.status(500).send({ error: 'Could not load notifications' });
     }
   },
 
@@ -517,7 +557,7 @@ module.exports = {
       if (!user) return res.status(404).send({ error: 'User not found' });
       res.set('Cache-Control', 'no-store');
       return res.json({ profileSharing: user.profileSharing || { enabled: false, partnerOrigin: '', fields: [] } });
-    } catch (err) { return res.status(500).send({ error: err.message }); }
+    } catch (err) { return res.status(500).send({ error: 'Could not load sharing settings' }); }
   },
 
   updateProfileSharing: async (req, res) => {
@@ -542,7 +582,7 @@ module.exports = {
       if (!user) return res.status(404).send({ error: 'User not found' });
       res.set('Cache-Control', 'no-store');
       return res.json({ profileSharing: user.profileSharing });
-    } catch (err) { return res.status(500).send({ error: err.message }); }
+    } catch (err) { return res.status(500).send({ error: 'Could not update sharing settings' }); }
   },
 
   readSharedProfileJsonp: async (req, res) => {
@@ -563,6 +603,14 @@ module.exports = {
       if (!user) return res.status(404).send({ error: "User not found" });
       const sharing = user.profileSharing || {};
       if (!sharing.enabled) return res.status(403).send({ error: 'Profile sharing is disabled' });
+      const source = req.headers.referer || req.headers.origin;
+      let sourceOrigin = null;
+      if (typeof source === 'string') {
+        try { sourceOrigin = new URL(source).origin; } catch (_err) { sourceOrigin = null; }
+      }
+      if (typeof sharing.partnerOrigin !== 'string' || !sharing.partnerOrigin || sourceOrigin !== sharing.partnerOrigin) {
+        return res.status(403).send({ error: 'Origin is not allowed' });
+      }
       const profile = Object.fromEntries((sharing.fields || []).map((field) => [field, user[field]]));
       const json = JSON.stringify({ profile }).replace(/</g, '\\u003c');
       res.set('Cache-Control', 'no-store');
@@ -616,7 +664,7 @@ module.exports = {
           res.status(400).send({ error: "Missing username or password" });
       }
     } catch (err) {
-      res.status(500).send({ error: err.message });
+      res.status(500).send({ error: 'Could not create user' });
     }
   },
 
